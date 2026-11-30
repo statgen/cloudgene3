@@ -24,7 +24,6 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.file.PathUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
 import cloudgene.mapred.core.User;
 import cloudgene.mapred.util.GitHubException;
 import cloudgene.mapred.util.GitHubUtil;
@@ -110,62 +109,97 @@ public class ApplicationRepository {
 	 * matches <i>and the user has access to it</i>, it returns the app. Returns
 	 * {@code null} if no match is found.
 	 * <p>
+	 * If {@code user} is {@code null}, no access can be given, so we return
+	 * {@code null}.
+	 * <p>
 	 * {@code id} must match the form {@code <app-id>[@<version>]} (mandatory base
 	 * ID string; optional version string separated by at-sign).
 	 */
 	public @Nullable Application getByIdAndUser(@NonNull String id, @Nullable User user) {
-		Application application = getById(id);
+		if (user == null) return null;
 
-		if (hasAccess(user, application) && isActivated(application)) {
-			return application;
+		// IDs with a version suffix <id>@<version> are handled by the `indexApps`
+		// cache.
+		if (id.contains("@")) {
+			Application candidate = indexApps.get(id);
+
+			if (candidate == null) return null; // No match.
+			if (!isActivated(candidate)) return null; // Application present, but inactive.
+			if (!hasAccess(user, candidate)) return null; // User does not have permissions to run this app.
+
+			return candidate; // All checks clear.
 		}
 
-		return null;
+		// No version ---> look for ID matches and get the latest.
+		List<Application> candidates = getSortedCandidates(id).stream()
+				.filter(app -> isActivated(app) && hasAccess(user, app)) // Ignore apps that the user cannot run.
+				.toList();
+
+		if (candidates.isEmpty()) {
+			return null;
+		} else {
+			return candidates.getLast(); // We rely on the order given by getSortedCandidates().
+		}
 	}
 
 	/**
 	 * Matches an application {@code id} with all registered apps, and if anything
 	 * matches it returns the app. Returns {@code null} if no match is found.
 	 * <p>
+	 * Unlike {@link #getByIdAndUser(String, User)}, this version will return an app
+	 * even if it's not runnable ({@link #isActivated(Application)} is
+	 * {@code false}).
+	 * <p>
 	 * {@code id} must match the form {@code <app-id>[@<version>]} (mandatory base
 	 * ID string; optional version string separated by at-sign).
 	 */
 	public @Nullable Application getById(@NonNull String id) {
-		// NOTE(Marc): Versioned matches happen here: indexApps keys follow the full
-		//             <id>@<version> pattern.
-		Application application = indexApps.get(id);
-
-		if (application != null) {
-			return application;
+		// IDs with a version suffix <id>@<version> are handled by the `indexApps`
+		// cache.
+		if (id.contains("@")) {
+			return indexApps.get(id);
 		}
 
-		// try without version
-		List<Application> versions = new ArrayList<>();
-		for (Application app : apps) {
-			if (id.equals(app.getWdlApp().getId())) {
-				versions.add(app);
-			}
-		}
-
-		if (versions.isEmpty()) {
+		// No version ---> look for ID matches and get the latest.
+		List<Application> candidates = getSortedCandidates(id);
+		if (candidates.isEmpty()) {
 			return null;
+		} else {
+			return candidates.getLast();
 		}
+	}
 
-		// find latest
-		Application latest = versions.get(0);
-		for (int i = 1; i < versions.size(); i++) {
-			try {
-				SemVer latestVersion = SemVer.of(latest.getWdlApp().getVersion());
-				SemVer version = SemVer.of(versions.get(i).getWdlApp().getVersion());
-				if (version.compareTo(latestVersion) > 0) {
-					latest = versions.get(i);
+	/**
+	 * Returns a list of ID matches, sorted by ascending version. May be empty if
+	 * the ID does not match any apps.
+	 */
+	private @NonNull List<Application> getSortedCandidates(@NonNull String id) {
+		record WithSemver(Application app, String id, SemVer version) implements Comparable<WithSemver> {
+			static WithSemver of(Application app) {
+				if (app == null || app.getWdlApp() == null
+						|| app.getWdlApp().getId() == null || app.getWdlApp().getVersion() == null) {
+					return null;
 				}
-			} catch (IllegalArgumentException e) {
-				log.warn("Non-semver compliant version found; ignoring.", e);
+				try {
+					return new WithSemver(app, app.getWdlApp().getId(), SemVer.of(app.getWdlApp().getVersion()));
+				} catch (IllegalArgumentException e) {
+					return null;
+				}
+			}
+
+			@Override
+			public int compareTo(WithSemver that) {
+				return this.version.compareTo(that.version);
 			}
 		}
 
-		return latest;
+		return apps.stream()
+				.map(WithSemver::of)
+				.filter(Objects::nonNull)
+				.filter(entry -> entry.id().equals(id))
+				.sorted()
+				.map(WithSemver::app)
+				.toList();
 	}
 
 	/**

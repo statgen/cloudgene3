@@ -339,10 +339,10 @@ public class ApplicationRepositoryTest {
 				false);
 		newTruth.setPermission("secret-society");
 
-		// regularJoe cannot access it versionless anymore...
-		// TODO(Marc): This is a bug. It should default to the version he can use.
+		// regularJoe sees the old app when no version is specified.
 		app = repo.getByIdAndUser("return-true-step-public", regularJoe);
-		assertNull(app);
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
 
 		// ... neither using the new version...
 		app = repo.getByIdAndUser("return-true-step-public@3.2.1", regularJoe);
