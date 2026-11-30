@@ -65,15 +65,26 @@ public class ApplicationRepository {
 		this.appsFolder = appsFolder;
 	}
 
+	/** Returns an unmodifiable list containing all installed apps. */
 	public List<Application> getAll() {
-		return apps;
+		return Collections.unmodifiableList(apps);
 	}
 
-	public void setApps(@NonNull List<Application> apps) {
-		this.apps = apps;
+	/**
+	 * Copies the provided {@code apps} as the list of installed apps, overwriting
+	 * existing data.
+	 * <p>
+	 * Triggers an application {@link #reload()}
+	 */
+	public void setApps(@NonNull Collection<Application> apps) {
+		this.apps = new ArrayList<>(apps);
 		reload();
 	}
 
+	/**
+	 * Rebuilds {@link #indexApps}, reloads workflow apps via
+	 * {@link Application#loadWdlApp()}, and sorts the {@link #apps} list.
+	 */
 	public void reload() {
 		indexApps.clear();
 		log.info("Reload applications...");
@@ -157,6 +168,11 @@ public class ApplicationRepository {
 		return latest;
 	}
 
+	/**
+	 * Returns all installed applications that are active and accessible by the
+	 * user, filtered by {@link #APPS}, {@link #DATASETS}, or
+	 * {@link #APPS_AND_DATASETS}.
+	 */
 	public @NonNull List<Application> getAllByUser(@Nullable User user, int filter) {
 		List<Application> listApps = new ArrayList<>();
 
@@ -180,7 +196,11 @@ public class ApplicationRepository {
 		return listApps;
 	}
 
-	public void remove(@NonNull Application application) throws IOException {
+	/**
+	 * Removes an application from the running server. <b>Does NOT save the changes
+	 * to disk!</b>
+	 */
+	public void remove(@NonNull Application application) {
 		log.info("Removing application: {}", application.getId());
 		apps.remove(application);
 		reload();

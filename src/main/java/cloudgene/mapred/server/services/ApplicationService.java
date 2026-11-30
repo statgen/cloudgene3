@@ -135,12 +135,7 @@ public class ApplicationService {
 
 		List<Application> applications = new ArrayList<>(repository.getAll());
 
-		Collections.sort(applications, new Comparator<Application>() {
-			@Override
-			public int compare(Application o1, Application o2) {
-				return o1.getWdlApp().getName().compareTo(o2.getWdlApp().getName());
-			}
-		});
+		applications.sort(Comparator.comparing(o -> o.getWdlApp().getName()));
 
 		return applications;
 	}
@@ -161,14 +156,8 @@ public class ApplicationService {
 			} else {
 				throw new JsonHttpStatusException(HttpStatus.BAD_REQUEST, APPLICATION_NOT_INSTALLED_NO_WORKFLOW);
 			}
-		} catch (Exception e) {
+		} catch (Exception | Error e) {
 			log.error(APPLICATION_NOT_INSTALLED, e);
-			throw new JsonHttpStatusException(HttpStatus.BAD_REQUEST,
-					String.format(APPLICATION_NOT_INSTALLED, e.getMessage()));
-
-		} catch (Error e) {
-			log.error(APPLICATION_NOT_INSTALLED, e);
-
 			throw new JsonHttpStatusException(
 					HttpStatus.BAD_REQUEST,
 					String.format(APPLICATION_NOT_INSTALLED, e.getMessage()));
