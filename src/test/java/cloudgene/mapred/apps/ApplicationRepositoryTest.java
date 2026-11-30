@@ -1,5 +1,6 @@
 package cloudgene.mapred.apps;
 
+import cloudgene.mapred.core.User;
 import cloudgene.mapred.util.GitHubException;
 import cloudgene.mapred.util.GitHubUtil;
 import org.apache.commons.io.file.PathUtils;
@@ -19,7 +20,6 @@ import static org.mockito.Mockito.mockStatic;
 
 public class ApplicationRepositoryTest {
 	// TODO: Test reload()
-	// TODO: Test getByIdAndUser()
 	// TODO: Test getAllByUser()
 	// TODO: Test remove()
 	// TODO: Test updateConfig()
@@ -246,5 +246,126 @@ public class ApplicationRepositoryTest {
 		// Non-installed app -> returns null.
 		app = repo.getById("no-steps"); // ID for test-data/no-steps.yaml
 		assertNull(app);
+
+		// We install a newer version:
+		repo.installFromYaml(
+				Path.of("test-data/return-true-v321.yaml"),
+				false);
+
+		// No version -> default to latest.
+		app = repo.getById("return-true-step-public");
+		assertEquals(repo.getAll().get(2), app);
+		assertEquals("return-true-step-public@3.2.1", app.getId());
+
+		// Both versions still reachable by using the version suffix. v1.0.1...
+		app = repo.getById("return-true-step-public@1.0.1");
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
+
+		// ...and v3.2.1
+		app = repo.getById("return-true-step-public@3.2.1");
+		assertEquals(repo.getAll().get(2), app);
+		assertEquals("return-true-step-public@3.2.1", app.getId());
+
+		// But it still needs to be a real installed version!
+		app = repo.getById("return-true-step-public@0.0.0");
+		assertNull(app);
+	}
+
+	@Test
+	public void testGetByIdAndUser() throws IOException {
+		ApplicationRepository repo = new ApplicationRepository();
+
+		Application returnTrue = repo.installFromYaml(
+				Path.of("test-data/return-true.yaml"),
+				false);
+		assertEquals(List.of("user"), returnTrue.getPermissions());
+
+		Application returnFalse = repo.installFromYaml(
+				Path.of("test-data/return-false.yaml"),
+				false);
+		returnFalse.setPermission("secret-society");
+		assertEquals(List.of("secret-society"), returnFalse.getPermissions());
+
+		User regularJoe = new User();
+		regularJoe.setRoles(new String[] { "user" });
+
+		User shadyJane = new User();
+		shadyJane.setRoles(new String[] { "user", "secret-society" });
+
+		Application app;
+
+		// regularJoe can access 'user' apps but not 'secret-society' apps. 'user'...
+		app = repo.getByIdAndUser("return-true-step-public", regularJoe);
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
+
+		// ...and 'secret-society'
+		app = repo.getByIdAndUser("return-false-step-public", regularJoe);
+		assertNull(app);
+
+		// shadyJane has access to both 'user' and 'secret-society' apps. 'user'...
+		app = repo.getByIdAndUser("return-true-step-public", shadyJane);
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
+
+		// ...and 'secret-society'
+		app = repo.getByIdAndUser("return-false-step-public", shadyJane);
+		assertEquals(repo.getAll().get(1), app);
+		assertEquals("return-false-step-public@1.0.1", app.getId());
+
+		// Same results hold if we use IDs: regularJoe 'user'...
+		app = repo.getByIdAndUser("return-true-step-public@1.0.1", regularJoe);
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
+
+		// ...regularJoe 'secret-society'...
+		app = repo.getByIdAndUser("return-false-step-public@1.0.1", regularJoe);
+		assertNull(app);
+
+		// ...shadyJane 'user'...
+		app = repo.getByIdAndUser("return-true-step-public@1.0.1", shadyJane);
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
+
+		// ...shadyJane 'secret-society'
+		app = repo.getByIdAndUser("return-false-step-public@1.0.1", shadyJane);
+		assertEquals(repo.getAll().get(1), app);
+		assertEquals("return-false-step-public@1.0.1", app.getId());
+
+		// We install a newer version of the public app, but only for secret societies:
+		Application newTruth = repo.installFromYaml(
+				Path.of("test-data/return-true-v321.yaml"),
+				false);
+		newTruth.setPermission("secret-society");
+
+		// regularJoe cannot access it versionless anymore...
+		// TODO(Marc): This is a bug. It should default to the version he can use.
+		app = repo.getByIdAndUser("return-true-step-public", regularJoe);
+		assertNull(app);
+
+		// ... neither using the new version...
+		app = repo.getByIdAndUser("return-true-step-public@3.2.1", regularJoe);
+		assertNull(app);
+
+		// ...but he can use the old version explicitly.
+		app = repo.getByIdAndUser("return-true-step-public@1.0.1", regularJoe);
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
+
+		// shadyJane has direct access to the new version if no version is specified:
+		app = repo.getByIdAndUser("return-true-step-public", shadyJane);
+		assertEquals(repo.getAll().get(2), app);
+		assertEquals("return-true-step-public@3.2.1", app.getId());
+
+		// She can also access the new version explicitly:
+		app = repo.getByIdAndUser("return-true-step-public@3.2.1", shadyJane);
+		assertEquals(repo.getAll().get(2), app);
+		assertEquals("return-true-step-public@3.2.1", app.getId());
+
+		// And the old version as well:
+		app = repo.getByIdAndUser("return-true-step-public@1.0.1", shadyJane);
+		assertEquals(repo.getAll().get(0), app);
+		assertEquals("return-true-step-public@1.0.1", app.getId());
 	}
 }

@@ -94,7 +94,15 @@ public class ApplicationRepository {
 		log.info("Loaded {} applications.", apps.size());
 	}
 
-	public Application getByIdAndUser(String id, User user) {
+	/**
+	 * Matches an application {@code id} with all registered apps, and if anything
+	 * matches <i>and the user has access to it</i>, it returns the app. Returns
+	 * {@code null} if no match is found.
+	 * <p>
+	 * {@code id} must match the form {@code <app-id>[@<version>]} (mandatory base
+	 * ID string; optional version string separated by at-sign).
+	 */
+	public @Nullable Application getByIdAndUser(@NonNull String id, @Nullable User user) {
 		Application application = getById(id);
 
 		if (hasAccess(user, application) && isActivated(application)) {
@@ -106,14 +114,14 @@ public class ApplicationRepository {
 
 	/**
 	 * Matches an application {@code id} with all registered apps, and if anything
-	 * matches it returns the app.
+	 * matches it returns the app. Returns {@code null} if no match is found.
 	 * <p>
 	 * {@code id} must match the form {@code <app-id>[@<version>]} (mandatory base
 	 * ID string; optional version string separated by at-sign).
 	 */
-	public Application getById(@NonNull String id) {
+	public @Nullable Application getById(@NonNull String id) {
 		// NOTE(Marc): Versioned matches happen here: indexApps keys follow the full
-		// <id>@<version> pattern.
+		//             <id>@<version> pattern.
 		Application application = indexApps.get(id);
 
 		if (application != null) {
@@ -149,7 +157,7 @@ public class ApplicationRepository {
 		return latest;
 	}
 
-	public List<Application> getAllByUser(@Nullable User user, int filter) {
+	public @NonNull List<Application> getAllByUser(@Nullable User user, int filter) {
 		List<Application> listApps = new ArrayList<>();
 
 		for (Application application : getAll()) {
@@ -197,7 +205,8 @@ public class ApplicationRepository {
 		}
 	}
 
-	public List<Application> install(@NonNull String url) throws IOException, GitHubException, URISyntaxException {
+	public @NonNull List<Application> install(@NonNull String url)
+			throws IOException, GitHubException, URISyntaxException {
 		List<Application> applications = new ArrayList<>();
 		Application application;
 
@@ -242,7 +251,7 @@ public class ApplicationRepository {
 	 * @param key Used to uniquely identify the download, to avoid collisions.
 	 * @return Path to a (potential) archive file unique to the {@code key}'s hash.
 	 */
-	private Path getArchiveFile(@NonNull String key) {
+	private @NonNull Path getArchiveFile(@NonNull String key) {
 		int hash = key.hashCode();
 		String filename = "archive_" + hash + ".zip";
 		return Path.of(appsFolder, filename);
@@ -499,7 +508,6 @@ public class ApplicationRepository {
 	}
 
 	public Application installFromYaml(Path file, boolean moveToApps) throws IOException {
-
 		Application application = new Application();
 		application.setFilename(file.toString());
 		application.setPermission("user");
@@ -544,12 +552,12 @@ public class ApplicationRepository {
 		return application;
 	}
 
-	public String getConfigDirectory(String id) {
-		Application app = getById(id);
+	public String getConfigDirectory(@NonNull String id) {
+		Application app = getById(id); // TODO(Marc): getById() may return null!!!
 		return getConfigDirectory(app.getWdlApp());
 	}
 
-	public String getConfigDirectory(WdlApp app) {
+	public String getConfigDirectory(@NonNull WdlApp app) {
 		return FileUtil.path(CONFIG_PATH, app.getId(), app.getVersion());
 	}
 
@@ -560,7 +568,7 @@ public class ApplicationRepository {
 		return user.isAdmin() || user.hasRole(application.getPermissions());
 	}
 
-	public boolean isActivated(Application application) {
+	public boolean isActivated(@Nullable Application application) {
 		if (application == null) {
 			return false;
 		}
