@@ -24,7 +24,6 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.file.PathUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
 import cloudgene.mapred.core.User;
 import cloudgene.mapred.util.GitHubException;
 import cloudgene.mapred.util.GitHubUtil;
@@ -65,15 +64,26 @@ public class ApplicationRepository {
 		this.appsFolder = appsFolder;
 	}
 
+	/** Returns an unmodifiable list containing all installed apps. */
 	public List<Application> getAll() {
-		return apps;
+		return Collections.unmodifiableList(apps);
 	}
 
-	public void setApps(@NonNull List<Application> apps) {
-		this.apps = apps;
+	/**
+	 * Copies the provided {@code apps} as the list of installed apps, overwriting
+	 * existing data.
+	 * <p>
+	 * Triggers an application {@link #reload()}
+	 */
+	public void setApps(@NonNull Collection<Application> apps) {
+		this.apps = new ArrayList<>(apps);
 		reload();
 	}
 
+	/**
+	 * Rebuilds {@link #indexApps}, reloads workflow apps via
+	 * {@link Application#loadWdlApp()}, and sorts the {@link #apps} list.
+	 */
 	public void reload() {
 		indexApps.clear();
 		log.info("Reload applications...");
@@ -94,62 +104,110 @@ public class ApplicationRepository {
 		log.info("Loaded {} applications.", apps.size());
 	}
 
-	public Application getByIdAndUser(String id, User user) {
-		Application application = getById(id);
-
-		if (hasAccess(user, application) && isActivated(application)) {
-			return application;
-		}
-
-		return null;
-	}
-
 	/**
 	 * Matches an application {@code id} with all registered apps, and if anything
-	 * matches it returns the app.
+	 * matches <i>and the user has access to it</i>, it returns the app. Returns
+	 * {@code null} if no match is found.
+	 * <p>
+	 * If {@code user} is {@code null}, no access can be given, so we return
+	 * {@code null}.
 	 * <p>
 	 * {@code id} must match the form {@code <app-id>[@<version>]} (mandatory base
 	 * ID string; optional version string separated by at-sign).
 	 */
-	public Application getById(@NonNull String id) {
-		// NOTE(Marc): Versioned matches happen here: indexApps keys follow the full
-		// <id>@<version> pattern.
-		Application application = indexApps.get(id);
+	public @Nullable Application getByIdAndUser(@NonNull String id, @Nullable User user) {
+		if (user == null) return null;
 
-		if (application != null) {
-			return application;
+		// IDs with a version suffix <id>@<version> are handled by the `indexApps`
+		// cache.
+		if (id.contains("@")) {
+			Application candidate = indexApps.get(id);
+
+			if (candidate == null) return null; // No match.
+			if (!isActivated(candidate)) return null; // Application present, but inactive.
+			if (!hasAccess(user, candidate)) return null; // User does not have permissions to run this app.
+
+			return candidate; // All checks clear.
 		}
 
-		// try without version
-		List<Application> versions = new ArrayList<>();
-		for (Application app : apps) {
-			if (id.equals(app.getWdlApp().getId())) {
-				versions.add(app);
-			}
-		}
+		// No version ---> look for ID matches and get the latest.
+		List<Application> candidates = getSortedCandidates(id).stream()
+				.filter(app -> isActivated(app) && hasAccess(user, app)) // Ignore apps that the user cannot run.
+				.toList();
 
-		if (versions.isEmpty()) {
+		if (candidates.isEmpty()) {
 			return null;
+		} else {
+			return candidates.getLast(); // We rely on the order given by getSortedCandidates().
 		}
-
-		// find latest
-		Application latest = versions.get(0);
-		for (int i = 1; i < versions.size(); i++) {
-			try {
-				SemVer latestVersion = SemVer.of(latest.getWdlApp().getVersion());
-				SemVer version = SemVer.of(versions.get(i).getWdlApp().getVersion());
-				if (version.compareTo(latestVersion) > 0) {
-					latest = versions.get(i);
-				}
-			} catch (IllegalArgumentException e) {
-				log.warn("Non-semver compliant version found; ignoring.", e);
-			}
-		}
-
-		return latest;
 	}
 
-	public List<Application> getAllByUser(@Nullable User user, int filter) {
+	/**
+	 * Matches an application {@code id} with all registered apps, and if anything
+	 * matches it returns the app. Returns {@code null} if no match is found.
+	 * <p>
+	 * Unlike {@link #getByIdAndUser(String, User)}, this version will return an app
+	 * even if it's not runnable ({@link #isActivated(Application)} is
+	 * {@code false}).
+	 * <p>
+	 * {@code id} must match the form {@code <app-id>[@<version>]} (mandatory base
+	 * ID string; optional version string separated by at-sign).
+	 */
+	public @Nullable Application getById(@NonNull String id) {
+		// IDs with a version suffix <id>@<version> are handled by the `indexApps`
+		// cache.
+		if (id.contains("@")) {
+			return indexApps.get(id);
+		}
+
+		// No version ---> look for ID matches and get the latest.
+		List<Application> candidates = getSortedCandidates(id);
+		if (candidates.isEmpty()) {
+			return null;
+		} else {
+			return candidates.getLast();
+		}
+	}
+
+	/**
+	 * Returns a list of ID matches, sorted by ascending version. May be empty if
+	 * the ID does not match any apps.
+	 */
+	private @NonNull List<Application> getSortedCandidates(@NonNull String id) {
+		record WithSemver(Application app, String id, SemVer version) implements Comparable<WithSemver> {
+			static WithSemver of(Application app) {
+				if (app == null || app.getWdlApp() == null
+						|| app.getWdlApp().getId() == null || app.getWdlApp().getVersion() == null) {
+					return null;
+				}
+				try {
+					return new WithSemver(app, app.getWdlApp().getId(), SemVer.of(app.getWdlApp().getVersion()));
+				} catch (IllegalArgumentException e) {
+					return null;
+				}
+			}
+
+			@Override
+			public int compareTo(WithSemver that) {
+				return this.version.compareTo(that.version);
+			}
+		}
+
+		return apps.stream()
+				.map(WithSemver::of)
+				.filter(Objects::nonNull)
+				.filter(entry -> entry.id().equals(id))
+				.sorted()
+				.map(WithSemver::app)
+				.toList();
+	}
+
+	/**
+	 * Returns all installed applications that are active and accessible by the
+	 * user, filtered by {@link #APPS}, {@link #DATASETS}, or
+	 * {@link #APPS_AND_DATASETS}.
+	 */
+	public @NonNull List<Application> getAllByUser(@Nullable User user, int filter) {
 		List<Application> listApps = new ArrayList<>();
 
 		for (Application application : getAll()) {
@@ -172,7 +230,11 @@ public class ApplicationRepository {
 		return listApps;
 	}
 
-	public void remove(@NonNull Application application) throws IOException {
+	/**
+	 * Removes an application from the running server. <b>Does NOT save the changes
+	 * to disk!</b>
+	 */
+	public void remove(@NonNull Application application) {
 		log.info("Removing application: {}", application.getId());
 		apps.remove(application);
 		reload();
@@ -197,7 +259,8 @@ public class ApplicationRepository {
 		}
 	}
 
-	public List<Application> install(@NonNull String url) throws IOException, GitHubException, URISyntaxException {
+	public @NonNull List<Application> install(@NonNull String url)
+			throws IOException, GitHubException, URISyntaxException {
 		List<Application> applications = new ArrayList<>();
 		Application application;
 
@@ -242,7 +305,7 @@ public class ApplicationRepository {
 	 * @param key Used to uniquely identify the download, to avoid collisions.
 	 * @return Path to a (potential) archive file unique to the {@code key}'s hash.
 	 */
-	private Path getArchiveFile(@NonNull String key) {
+	private @NonNull Path getArchiveFile(@NonNull String key) {
 		int hash = key.hashCode();
 		String filename = "archive_" + hash + ".zip";
 		return Path.of(appsFolder, filename);
@@ -499,7 +562,6 @@ public class ApplicationRepository {
 	}
 
 	public Application installFromYaml(Path file, boolean moveToApps) throws IOException {
-
 		Application application = new Application();
 		application.setFilename(file.toString());
 		application.setPermission("user");
@@ -544,12 +606,12 @@ public class ApplicationRepository {
 		return application;
 	}
 
-	public String getConfigDirectory(String id) {
-		Application app = getById(id);
+	public String getConfigDirectory(@NonNull String id) {
+		Application app = getById(id); // TODO(Marc): getById() may return null!!!
 		return getConfigDirectory(app.getWdlApp());
 	}
 
-	public String getConfigDirectory(WdlApp app) {
+	public String getConfigDirectory(@NonNull WdlApp app) {
 		return FileUtil.path(CONFIG_PATH, app.getId(), app.getVersion());
 	}
 
@@ -560,7 +622,7 @@ public class ApplicationRepository {
 		return user.isAdmin() || user.hasRole(application.getPermissions());
 	}
 
-	public boolean isActivated(Application application) {
+	public boolean isActivated(@Nullable Application application) {
 		if (application == null) {
 			return false;
 		}

@@ -11,19 +11,15 @@ public class ListApplications extends BaseTool {
 	}
 
 	@Override
-	public void createParameters() {
-
-	}
+	public void createParameters() {}
 
 	@Override
 	public int run() {
-
 		ListApplications.printApplicationList(repository.getAll());
-
 		return 0;
 	}
-	
-	public static void printApplicationList(List<Application> applications){
+
+	public static void printApplicationList(List<Application> applications) {
 		System.out.format("%-35s%-20s%-20s%-60s\n", "APPLICATION", "VERSION", "STATUS", "FILENAME");
 
 		for (Application app : applications) {
@@ -33,5 +29,4 @@ public class ListApplications extends BaseTool {
 
 		System.out.println();
 	}
-
 }
