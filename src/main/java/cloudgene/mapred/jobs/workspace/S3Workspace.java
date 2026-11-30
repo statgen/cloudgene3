@@ -142,7 +142,7 @@ public class S3Workspace implements IWorkspace {
 		try {
 			log.info("Deleting temp directory for {} on S3 workspace: '{}'...", job, temp);
 			S3Util.deleteFolder(temp);
-			log.info("Deleted all files on S3 for job {}.", job);
+			log.info("Deleted all temp files on S3 for job {}.", job);
 		} catch (Exception e) {
 			throw new IOException("Folder '" + temp + "' could not be deleted.", e);
 		}
@@ -151,7 +151,7 @@ public class S3Workspace implements IWorkspace {
 		try {
 			log.info("Deleting input directory for {} on S3 workspace: '{}'...", input, input);
 			S3Util.deleteFolder(input);
-			log.info("Deleted all files on S3 for job {}.", job);
+			log.info("Deleted all input files on S3 for job {}.", job);
 		} catch (Exception e) {
 			throw new IOException("Folder '" + input + "' could not be deleted.", e);
 		}
