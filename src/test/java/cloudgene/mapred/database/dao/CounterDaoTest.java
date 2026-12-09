@@ -5,17 +5,22 @@ import cloudgene.mapred.core.User;
 import cloudgene.mapred.database.util.Database;
 import cloudgene.mapred.jobs.CloudgeneJob;
 import cloudgene.mapred.util.HashUtil;
+import org.apache.commons.dbcp.BasicDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 public class CounterDaoTest {
 
 	private UserDao userDao;
 	private JobDao jobDao;
+	private JobValueDao valueDao;
 	private CounterDao counterDao;
 
 	@BeforeEach
@@ -25,6 +30,7 @@ public class CounterDaoTest {
 
 		userDao = new UserDao(db);
 		jobDao = new JobDao(db);
+		valueDao = new JobValueDao(db);
 		counterDao = new CounterDao(db);
 	}
 
@@ -75,7 +81,7 @@ public class CounterDaoTest {
 	}
 
 	@Test
-	public void testGetByUser() {
+	public void testGetByUserAndGetAll() {
 		Map<String, Map<String, CounterDao.Stats>> observed;
 		boolean success;
 
@@ -93,6 +99,13 @@ public class CounterDaoTest {
 		bob.setPassword(HashUtil.hashPassword("BobBob987^%$"));
 
 		success = userDao.insert(bob);
+		assertTrue(success);
+
+		User claire = new User();
+		claire.setUsername("claire");
+		claire.setPassword(HashUtil.hashPassword("ClaireClaire546:^D"));
+
+		success = userDao.insert(claire);
 		assertTrue(success);
 
 		// Now we need a dummy job per user recorded on the DB.
@@ -123,7 +136,17 @@ public class CounterDaoTest {
 		success = counterDao.insert("both", 4, bobJob);
 		assertTrue(success);
 
-		// Now we can check that we only read the data from one user.
+		// getAll() gets all the information in one.
+
+		observed = counterDao.getAll();
+		assertEquals(
+				Map.of("unassigned", Map.of(
+						"alice", new CounterDao.Stats("unassigned", "alice", 1L, 1L, 1.0D),
+						"bob", new CounterDao.Stats("unassigned", "bob", 1L, 3L, 3.0D),
+						"both", new CounterDao.Stats("unassigned", "both", 2L, 6L, 3.0D))),
+				observed);
+
+		// getByUser() only reads the data from one user.
 
 		observed = counterDao.getByUser(alice);
 		assertEquals(
@@ -138,6 +161,9 @@ public class CounterDaoTest {
 						"bob", new CounterDao.Stats("unassigned", "bob", 1L, 3L, 3.0D),
 						"both", new CounterDao.Stats("unassigned", "both", 1L, 4L, 4.0D))),
 				observed);
+
+		observed = counterDao.getByUser(claire);
+		assertEquals(Map.of(), observed);
 
 		// We're returning sums and means over the names:
 
@@ -156,6 +182,18 @@ public class CounterDaoTest {
 		success = counterDao.insert("both", 9, bobJob);
 		assertTrue(success);
 
+		// All:
+
+		observed = counterDao.getAll();
+		assertEquals(
+				Map.of("unassigned", Map.of(
+						"alice", new CounterDao.Stats("unassigned", "alice", 3L, 12L, 4.0D),
+						"bob", new CounterDao.Stats("unassigned", "bob", 2L, 11L, 5.5D),
+						"both", new CounterDao.Stats("unassigned", "both", 4L, 22L, 5.5D))),
+				observed);
+
+		// By user:
+
 		observed = counterDao.getByUser(alice);
 		assertEquals(
 				Map.of("unassigned", Map.of(
@@ -169,5 +207,83 @@ public class CounterDaoTest {
 						"bob", new CounterDao.Stats("unassigned", "bob", 2L, 11L, 5.5D),
 						"both", new CounterDao.Stats("unassigned", "both", 2L, 13L, 6.5D))),
 				observed);
+
+		observed = counterDao.getByUser(claire);
+		assertEquals(Map.of(), observed);
+	}
+
+	// NOTE(Marc): Sadly, this test is likely to pass in H2 even with the old query,
+	//             while it would fail in MySQL / MariaDB.
+	@Test
+	public void testAppIdRegression() {
+		// This time, let's use a default test user.
+		boolean success;
+		Map<String, Map<String, CounterDao.Stats>> observed;
+
+		User user = userDao.findByUsername("user");
+		assertNotNull(user);
+
+		List<String> versions = List.of("0.1.0", "2.7.18", "3.14.15");
+		for (int i = 0; i < versions.size(); i += 1) {
+			String version = versions.get(i);
+
+			CloudgeneJob job = new CloudgeneJob();
+			job.setId("job-" + (i + 1));
+			job.setUser(user);
+			job.setApplication("Hi There " + version);
+			job.setApplicationId("hi-there@" + version);
+
+			success = jobDao.insert(job);
+			assertTrue(success);
+
+			success = valueDao.insert("application", "hi-there", job);
+			assertTrue(success);
+
+			success = counterDao.insert("take-two", 2, job);
+			assertTrue(success);
+		}
+
+		observed = counterDao.getAll();
+		assertEquals(
+				Map.of("hi-there", Map.of(
+						"take-two", new CounterDao.Stats("hi-there", "take-two", 3L, 6L, 2.0D))),
+				observed);
+	}
+
+	@Test
+	public void testBasicErrorHandling() throws SQLException {
+		// Set up mock DB that always fails
+		Database db = mock(Database.class);
+		BasicDataSource dataSource = mock(BasicDataSource.class);
+
+		when(db.getDataSource()).thenReturn(dataSource);
+		when(dataSource.getConnection()).thenThrow(new SQLException("Test failure"));
+
+		CounterDao alwaysFails = new CounterDao(db);
+
+		// Helper objects
+		User alice = new User();
+		alice.setUsername("alice");
+		alice.setPassword(HashUtil.hashPassword("AliceAlice123$%^"));
+
+		CloudgeneJob job = new CloudgeneJob();
+		job.setId("job-123");
+		job.setUser(alice);
+
+		// insert()
+		boolean success = alwaysFails.insert("my-counter", 999L, job);
+		assertFalse(success);
+
+		// getSum()
+		Map<String, Long> nope = alwaysFails.getSum();
+		assertEquals(Map.of(), nope);
+
+		// getAll()
+		Map<String, Map<String, CounterDao.Stats>> noWay = alwaysFails.getAll();
+		assertEquals(Map.of(), noWay);
+
+		// getByUser()
+		Map<String, Map<String, CounterDao.Stats>> nein = alwaysFails.getByUser(alice);
+		assertEquals(Map.of(), nein);
 	}
 }

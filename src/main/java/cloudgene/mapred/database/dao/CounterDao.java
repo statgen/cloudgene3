@@ -80,7 +80,9 @@ public class CounterDao extends JdbcDataAccessObject {
 				+ "LEFT JOIN job_values AS app "
 				+     "ON app.job_id = job.id "
 				+     "AND app.name = 'application' "
-				+ "GROUP BY application, name "
+				+ "GROUP BY "
+				+     "COALESCE(app.`value`, 'unassigned'), "
+				+     "counters.name "
 				+ "ORDER BY application, name";
 
 		try {
@@ -132,7 +134,9 @@ public class CounterDao extends JdbcDataAccessObject {
 				+             "job_values.name = 'application' "
 				+     ") vals ON vals.job_id = job.id "
 				+ "WHERE job.user_id = ? "
-				+ "GROUP BY application, name "
+				+ "GROUP BY "
+				+     "COALESCE(vals.application, 'unassigned'), "
+				+     "counters.name "
 				+ "ORDER BY application, name";
 
 		try {
@@ -164,7 +168,9 @@ public class CounterDao extends JdbcDataAccessObject {
 				+     "counters.name AS name, "
 				+     "job.finished_on AS time, "
 				+     "SUM(counters.`value`) OVER ( "
-				+         "PARTITION BY counters.name "
+				+         "PARTITION BY "
+				+             "COALESCE(vals.application, 'unassigned'), "
+				+             "counters.name "
 				+         "ORDER BY job.finished_on "
 				+         "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW "
 				+     ") AS `value` "
