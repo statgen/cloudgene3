@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -64,8 +65,9 @@ public class Settings {
 	private ApplicationRepository repository;
 	private boolean vueFrontend = false;
 
-	// fake!
-	private List<Application> apps = new ArrayList<>();
+	// FAKE: YAMLBeans discovers properties by field name, then calls getter / setter.
+	@SuppressWarnings("unused")
+	private List<Application> apps;
 
 	public Settings() {
 		repository = new ApplicationRepository();
@@ -78,23 +80,33 @@ public class Settings {
 		initDefaultDatabase(database, "data/cloudgene");
 	}
 
-	public static Settings load() throws IOException {
-		String filename = Configuration.getSettingsFilename();
-
-		if (!new File(filename).exists()) {
-			log.info("Loading default settings. File '{}' not found.", filename);
-			return new Settings();
-		}
-
-		log.info("Loading settings from {}...", filename);
-
+	private static YamlConfig getYamlConfig() {
 		YamlConfig yamlConfig = new YamlConfig();
+
 		yamlConfig.setPropertyElementType(Settings.class, "apps", Application.class);
 		yamlConfig.setClassTag("cloudgene.mapred.util.Application", Application.class);
 
-		YamlReader reader = new YamlReader(new FileReader(filename), yamlConfig);
-		Settings settings = reader.read(Settings.class);
-		reader.close();
+		return yamlConfig;
+	}
+
+	public static Settings load() throws IOException {
+		String filename = Configuration.getSettingsFilename();
+		Path file = Path.of(filename);
+
+		if (!Files.exists(file)) {
+			log.info("Loading default settings. File '{}' not found.", file);
+			return new Settings();
+		}
+
+		log.info("Loading settings from {}...", file);
+		Settings settings;
+		try (BufferedReader br = Files.newBufferedReader(file);
+				YamlReader reader = new YamlReader(br, getYamlConfig())) {
+			settings = reader.read(Settings.class);
+		}
+		if (settings == null) { // Happens e.g. on empty file.
+			throw new IOException("No YAML document in settings file: " + file);
+		}
 		log.info("Settings loaded.");
 
 		log.info("Auto retire: {}", settings.isAutoRetire());
@@ -110,7 +122,6 @@ public class Settings {
 	}
 
 	public void setApps(List<Application> apps) {
-		this.apps = apps;
 		repository.setApps(apps);
 	}
 
@@ -123,26 +134,25 @@ public class Settings {
 
 	public void save() {
 		String filename = Configuration.getSettingsFilename();
+		Path file = Path.of(filename);
+		Path tmp = Path.of(filename + ".tmp");
+
 		try {
-
-			File file = new File(filename);
-			if (!file.exists()) {
-				file.getParentFile().mkdirs();
+			log.info("Storing settings to file {} ({} apps installed)", file, getApps().size());
+			Files.createDirectories(file.getParent());
+			try (BufferedWriter bw = Files.newBufferedWriter(tmp);
+					YamlWriter writer = new YamlWriter(bw, getYamlConfig())) {
+				writer.write(this);
 			}
-
-			log.info("Storing settings to file {} ({} apps installed)", filename, getApps().size());
-			apps = repository.getAll();
-
-			YamlConfig yamlConfig = new YamlConfig();
-			yamlConfig.setPropertyElementType(Settings.class, "apps", Application.class);
-			yamlConfig.setClassTag("cloudgene.mapred.util.Application", Application.class);
-
-			YamlWriter writer = new YamlWriter(new FileWriter(filename), yamlConfig);
-			writer.write(this);
-			writer.close();
-
+			Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 		} catch (Exception e) {
 			log.error("Storing settings failed.", e);
+		} finally {
+			try {
+				Files.deleteIfExists(tmp);
+			} catch (Exception e) {
+				// pass
+			}
 		}
 	}
 

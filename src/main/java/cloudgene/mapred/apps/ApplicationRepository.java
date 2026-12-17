@@ -66,7 +66,8 @@ public class ApplicationRepository {
 
 	/** Returns an unmodifiable list containing all installed apps. */
 	public List<Application> getAll() {
-		return Collections.unmodifiableList(apps);
+		// NOTE(Marc): Tried to return an immutable view, but crashes serialization.
+		return apps;
 	}
 
 	/**
